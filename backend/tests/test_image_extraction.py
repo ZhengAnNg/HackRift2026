@@ -1,3 +1,6 @@
+# Tests to read user-provided images and extract factual claims into a structured JSON format using Gemini
+# The image is loaded as bytes and sent to Gemini with user's spoken question.
+# this does NOT perform if it detects if there is AI content, scams, or fact-checking
 import os
 import json
 from pathlib import Path
@@ -14,7 +17,7 @@ client = genai.Client(
 )
 
 # 3. Load the screenshot
-image_path = Path("test_images/gemini_breakingnewsfake.jpg")
+image_path = Path("test_images/CNA_article.png")
 
 if not image_path.exists():
     raise FileNotFoundError(f"Image not found: {image_path}")

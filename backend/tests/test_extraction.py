@@ -1,3 +1,5 @@
+# Tests to extract user-provided text and return the results in a structured JSON format using Gemini
+# this does NOT perform if it detects if there is AI content, scams, or fact-checking
 import os
 import json
 from dotenv import load_dotenv

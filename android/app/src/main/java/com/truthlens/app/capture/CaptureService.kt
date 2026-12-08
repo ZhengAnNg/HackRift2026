@@ -167,6 +167,37 @@ class CaptureService : Service() {
             setOnImageAvailableListener({ output -> consumeFrame(output) }, handler)
         }
 
+    private fun rgbaToBitmap(
+        pixels: ByteArray,
+        width: Int,
+        height: Int
+    ): Bitmap? {
+        if (width <= 0 || height <= 0) return null
+
+        val expectedSize = width.toLong() * height * 4
+        if (expectedSize != pixels.size.toLong()) return null
+
+        val argbPixels = IntArray(width * height)
+
+        for (i in argbPixels.indices) {
+            val offset = i * 4
+
+            val r = pixels[offset].toInt() and 0xFF
+            val g = pixels[offset + 1].toInt() and 0xFF
+            val b = pixels[offset + 2].toInt() and 0xFF
+            val a = pixels[offset + 3].toInt() and 0xFF
+
+            argbPixels[i] = android.graphics.Color.argb(a, r, g, b)
+        }
+
+        return Bitmap.createBitmap(
+            argbPixels,
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        )
+    }
+
     private fun consumeFrame(output: ImageReader) {
         if (!captureSizeReady || reader !== output) return
 
@@ -174,15 +205,22 @@ class CaptureService : Service() {
             val image = output.acquireLatestImage() ?: return
             val frame = image.use {
                 val plane = it.planes.single()
-                NativeFrame.copyVisibleRgba(
-                    plane.buffer.slice(), it.width, it.height, plane.rowStride, plane.pixelStride,
-                    contentBounds.left, contentBounds.top, contentBounds.right, contentBounds.bottom
-                )?.let { pixels ->
-                    Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888).apply {
-                        copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
-                    }
-                }
+                val pixels = NativeFrame.copyVisibleRgba(
+                plane.buffer.slice(),
+                it.width,
+                it.height,
+                plane.rowStride,
+                plane.pixelStride,
+                contentBounds.left,
+                contentBounds.top,
+                contentBounds.right,
+                contentBounds.bottom
+            )
+
+            pixels?.let { rgba ->
+                rgbaToBitmap(rgba, it.width, it.height)
             }
+        }
             finishCapture(if (frame != null) {
                 "Screen captured."
             } else {
