@@ -89,7 +89,7 @@ private fun BackendTestScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("TruthLens screen capture", style = MaterialTheme.typography.headlineSmall)
-        Text("Enable the floating controls, open another app, then tap Record screen or Check Screen.")
+        Text("Enable the floating button, then tap it to open the capture controls. Drag it to move it.")
         Button(onClick = enableCapture) { Text("Enable floating button") }
         OutlinedButton(onClick = disableCapture) { Text("Stop capture and hide button") }
         if (BuildConfig.DEBUG) {

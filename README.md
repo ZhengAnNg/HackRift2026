@@ -25,7 +25,9 @@ Android 10 or newer. The capture test runs without the backend.
 1. Tap **Enable floating button** in TruthLens. If Android opens overlay settings,
    allow TruthLens, then return and tap the button again. Allow notifications to
    use **Stop capture** from the notification shade.
-2. Open another app and tap **Check Screen**. On Android 14 or newer, choose
+2. Open another app, tap the floating **TruthLens eye**, then tap **Check Screen**.
+   Drag the eye to save a new position. It snaps to the nearest side when released.
+   Tap it again to collapse the controls. On Android 14 or newer, choose
    **Share one app** in Android's screen-sharing prompt, then select the app you
    want to capture. Older Android versions offer full-screen sharing. Check
    that the button disappears during capture and returns with a status message.
@@ -49,9 +51,10 @@ its audio, for a Gemini fact-check. Clips can be up to 10 MiB. Set
 `GEMINI_MODEL` to a Gemini 3-series model that supports video and Google Search.
 The video endpoint uses Gemini independently of the image verifier setting.
 
-To record directly, tap the floating **Record screen** control, choose
-**Share one app** in Android's picker, and select the target app. Tap
-**Stop recording** when finished. Recording stops automatically after 30 seconds.
+To record directly, tap the floating **TruthLens eye**, select **Record screen**, then choose
+**Share one app** and select the target app. The eye and menu stay hidden
+during recording. To finish early, use **Stop capture** in the notification
+or Android's screen-sharing control. Recording stops automatically after 30 seconds.
 Tap **Review clip → Check video** to submit the silent MP4. Recordings are
 kept in app-private cache. Starting another recording replaces the previous clip.
 
