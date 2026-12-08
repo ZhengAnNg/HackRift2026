@@ -1,0 +1,77 @@
+TruthLens API contract v1.0 (draft, Member 4)
+Base URL: https://<tunnel-or-cloud-run>   All calls HTTPS.
+Header on every /api call: X-App-Key: <from BuildConfig>
+
+1) GET /health
+   200 {"status":"ok","version":"1.0","verifier":"stub|real"}
+   App calls this on launch; if it fails, show "Service offline".
+
+2) POST /api/verify   Content-Type: multipart/form-data
+   Fields:
+     image       file, required. JPEG/PNG/WebP, max 5 MB.
+                 App sends JPEG quality 80, longest side 1280 px (about 150-400 KB).
+     transcript  text, optional, max 500 chars. What the user said, e.g. "Is this fake?"
+     language    text, optional, "en" (default) or "zh". Language of the reply.
+
+   Why multipart, not base64 JSON: base64 adds about 33% size on mobile data, OkHttp
+   MultipartBody and FastAPI UploadFile handle it natively, and the image never sits
+   in a JSON string that a logger might print.
+
+   200 response (field names follow ticket HAC-2):
+   {
+     "outcome": "VERDICT" | "CLARIFICATION",
+     "verdict": "SUPPORTED" | "MISLEADING" | "UNVERIFIED" | "POTENTIAL_SCAM" | null,
+     "claim": "One-sentence claim that was checked" | null,
+     "summary": "Likely a scam",                      (one-line headline for the result card)
+     "explanation": "Plain language, max ~3 sentences",
+     "recommendation": "Do not click. Block the sender.",
+     "spoken_response": "Short version for TextToSpeech, max ~2 sentences",
+     "indicators": ["Unexpected prize", "Asks for bank details"],   (red flags, may be [])
+     "sources": [ {"title": "...", "url": "https://...", "publisher": "..."} ],
+     "clarification_question": null,
+     "language": "en",
+     "request_id": "a1b2c3d4e5f6",
+     "latency_ms": 4200
+   }
+   Rules:
+     - sources only contains URLs grounded search really returned. May be [].
+     - Evidence gap -> UNVERIFIED. Never a made-up source (HAC-7).
+     - POTENTIAL_SCAM must list concrete indicators (HAC-7).
+     - outcome CLARIFICATION (several unrelated claims, HAC-6): verdict and claim are null,
+       clarification_question and spoken_response ask which claim to check. App speaks it and
+       lets the user ask again.
+     - summary, explanation, recommendation, spoken_response are in the requested language.
+
+   Error response (all errors same shape):
+   {"error": {"code": "VERIFIER_TIMEOUT", "message": "Human readable", "retryable": true, "request_id": "..."}}
+
+   HTTP  code                  retryable  App should show
+   400   INVALID_REQUEST       false      "Something went wrong. Try again." (bug, log it)
+   401   UNAUTHORIZED          false      "App not set up." (wrong APP_KEY)
+   413   IMAGE_TOO_LARGE       true       Retry once with smaller JPEG automatically
+   415   UNSUPPORTED_IMAGE     false      "Couldn't read the screen."
+   503   VERIFIER_UNAVAILABLE  true       "Fact-check is busy. Try again." + Retry button
+   504   VERIFIER_TIMEOUT      true       same as 503
+   no response / network     -          "No internet connection." + Retry
+
+TIMEOUTS
+   Backend -> verifier: 20 s (VERIFIER_TIMEOUT_S).
+   App -> backend: connect 10 s, read 30 s. Show "Checking..." after 1 s.
+   App does not auto-retry 503/504; user taps Retry.
+
+PRIVACY
+   Screenshot kept in memory for one request, never stored or logged.
+   Gemini key lives only on the server.
+
+INTERFACE FOR MEMBER 2 (Python, backend/app/schemas.py has the Pydantic models)
+   async def verify(image: bytes, mime: str, transcript: str | None, language: str) -> VerifyResult
+   VerifyResult = the 200 fields above minus request_id, language, latency_ms.
+   The backend rejects an invalid result (unknown verdict, empty spoken_response) as 503.
+   Raise VerifierError on provider failure. File: backend/app/real_verifier.py
+   (start from real_verifier_TEMPLATE.py).
+
+KOTLIN (Member 3)
+   VerifyResponse, Source, VerifyOutcome are in android/app/src/main/java/com/truthlens/app/api/ApiModels.kt.
+   Call ApiClient.verify(bitmap, transcript, language) -> VerifyOutcome.Ok or VerifyOutcome.Failed.
+
+Changes after v1.0: add fields only, never rename. Tell the group chat.

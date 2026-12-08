@@ -1,0 +1,5 @@
+# Copy to local.properties (Android Studio also writes sdk.dir here). Not committed.
+# Emulator talking to backend on your laptop:
+API_BASE_URL=http://10.0.2.2:8000
+# Real phone: use the HTTPS tunnel URL, e.g. https://xxxx.ngrok-free.app
+APP_KEY=same-value-as-backend-.env
