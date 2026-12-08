@@ -17,6 +17,14 @@ fun prop(name: String, default: String) = (local.getProperty(name) ?: default)
 android {
     namespace = "com.truthlens.app"
     compileSdk = 35
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.truthlens.app"

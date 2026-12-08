@@ -1,5 +1,6 @@
 import io
 import os
+from types import SimpleNamespace
 
 os.environ["APP_KEY"] = "test-key"
 os.environ["VERIFIER"] = "stub"
@@ -63,6 +64,81 @@ def test_auth():
 def test_bad_image():
     r = post("x", img=b"not an image")
     assert r.status_code == 415 and r.json()["error"]["code"] == "UNSUPPORTED_IMAGE"
+
+
+def test_video_forwards_original_bytes(monkeypatch):
+    clip = b"\x00\x00\x00\x18ftypisom" + b"original video and audio bytes"
+
+    async def fake_verify(video):
+        assert video == clip
+        return await main.get_verifier()(b"", "image/png", None, "en")
+
+    monkeypatch.setattr(main, "verify_video", fake_verify)
+    response = c.post("/api/verify/video", content=clip, headers={**H, "Content-Type": "video/mp4"})
+    assert response.status_code == 200, response.text
+    assert all(field in response.json() for field in FIELDS)
+
+
+def test_video_rejects_unauthorized_and_invalid_files(monkeypatch):
+    async def unexpected_verifier(_):
+        pytest.fail("Invalid requests must not reach Gemini")
+
+    monkeypatch.setattr(main, "verify_video", unexpected_verifier)
+    monkeypatch.setattr(main, "MAX_VIDEO_BYTES", 16)
+    assert c.post("/api/verify/video", content=b"clip").status_code == 401
+    headers = {**H, "Content-Type": "video/mp4"}
+    assert c.post("/api/verify/video", content=b"invalid", headers=headers).status_code == 415
+    assert c.post("/api/verify/video", content=b"a" * 17, headers=headers).status_code == 413
+
+
+@pytest.mark.parametrize("has_grounding", [True, False])
+def test_video_gemini_receives_original_clip_and_requires_grounding(monkeypatch, has_grounding):
+    import asyncio
+    from google import genai
+    from google.genai import types
+    from app.video_verifier import VideoAssessment, verify_video
+
+    clip = b"the complete original audio and video container"
+    response = types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(parts=[types.Part.from_text(text=VideoAssessment(
+            outcome="VERDICT", verdict="SUPPORTED", claim="A claim from the audio",
+            summary="Supported", explanation="Independent sources confirm it.",
+            recommendation="Read the available evidence.", spoken_response="Supported.",
+            indicators=[], clarification_question=None,
+        ).model_dump_json())]),
+        grounding_metadata=types.GroundingMetadata(
+            grounding_chunks=[
+                types.GroundingChunk(web=types.GroundingChunkWeb(
+                    uri="https://example.com/evidence", title="Evidence",
+                )),
+            ],
+            grounding_supports=[types.GroundingSupport(grounding_chunk_indices=[0])],
+        ) if has_grounding else None,
+    )])
+
+    class FakeAsyncClient:
+        models = None
+
+        async def __aenter__(self):
+            self.models = self
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def generate_content(self, *, model, contents, config):
+            assert contents[0].inline_data.data == clip
+            assert contents[0].inline_data.mime_type == "video/mp4"
+            assert config.tools[0].google_search is not None
+            return response
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.setattr(genai, "Client", lambda **_: SimpleNamespace(aio=FakeAsyncClient()))
+    result = asyncio.run(verify_video(clip))
+    assert result.verdict == ("SUPPORTED" if has_grounding else "UNVERIFIED")
+    assert [source.url for source in result.sources] == (
+        ["https://example.com/evidence"] if has_grounding else []
+    )
 
 
 def test_too_large():

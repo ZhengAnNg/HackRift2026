@@ -8,7 +8,7 @@ RUN LOCALLY (Python 3.11+)
   cp .env.example .env               then set APP_KEY to a long random string
   uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
   Open http://localhost:8000/docs to try it in the browser.
-  Tests: python -m pytest -q         (19 tests: 4 verdicts, clarification, errors, timeout, log privacy)
+  Tests: python -m pytest tests -q
 
 QUICK CHECK
   curl http://localhost:8000/health
@@ -26,6 +26,16 @@ STUB VERIFIER (default, VERIFIER=stub)
 PLUGGING IN MEMBER 2
   Copy app/real_verifier_TEMPLATE.py to app/real_verifier.py, implement verify(),
   set VERIFIER=real and GEMINI_API_KEY in .env. Nothing else changes.
+
+SHARED VIDEO
+  Set GEMINI_API_KEY in the backend .env. The video endpoint uses the configured
+  GEMINI_MODEL independently of the image verifier. The model and key need
+  access to video input and Google Search grounding.
+  POST /api/verify/video accepts the original MP4 as the raw request body with
+  Content-Type: video/mp4 and X-App-Key. Maximum size: 10 MiB. It returns the
+  same response envelope as /api/verify and streams the request into memory.
+  Restart the backend after configuring the environment, then share an MP4
+  to TruthLens and tap Check video.
 
 HTTPS FOR THE PHONE (pick one)
   A. Cloudflare quick tunnel (fastest, free, no account):

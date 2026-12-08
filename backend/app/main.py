@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from .schemas import ErrorBody, VerifyResponse
 from .verifier import VerifierError, get_verifier
+from .video_verifier import verify_video
 
 load_dotenv()
 
@@ -21,7 +22,9 @@ log = logging.getLogger("truthlens")
 
 APP_KEY = os.getenv("APP_KEY", "")
 TIMEOUT_S = float(os.getenv("VERIFIER_TIMEOUT_S", "20"))
+VIDEO_TIMEOUT_S = float(os.getenv("VIDEO_VERIFIER_TIMEOUT_S", "60"))
 MAX_BYTES = int(float(os.getenv("MAX_IMAGE_MB", "5")) * 1024 * 1024)
+MAX_VIDEO_BYTES = 10 * 1024 * 1024
 ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
 LANGS = {"en", "zh"}
 MAX_TRANSCRIPT = 500
@@ -107,3 +110,34 @@ async def verify(
     log.info("rid=%s outcome=%s verdict=%s lang=%s mime=%s ms=%d sources=%d", rid, result.outcome.value,
              result.verdict.value if result.verdict else "-", language, mime, ms, len(result.sources))
     return VerifyResponse(**result.model_dump(), request_id=rid, language=language, latency_ms=ms)
+
+
+@app.post("/api/verify/video", response_model=VerifyResponse)
+async def verify_shared_video(request: Request, x_app_key: str | None = Header(None)):
+    rid = uuid.uuid4().hex[:12]
+    t0 = time.monotonic()
+    if APP_KEY and x_app_key != APP_KEY:
+        raise ApiError(401, "UNAUTHORIZED", "Missing or wrong X-App-Key.", rid)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "video/mp4":
+        raise ApiError(415, "UNSUPPORTED_VIDEO", "Share an MP4 video.", rid)
+
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_VIDEO_BYTES:
+            raise ApiError(413, "VIDEO_TOO_LARGE", "Share an MP4 no larger than 10 MiB.", rid)
+        data.extend(chunk)
+    if len(data) < 12 or data[4:8] != b"ftyp":
+        raise ApiError(415, "UNSUPPORTED_VIDEO", "The file isn't a readable MP4.", rid)
+
+    try:
+        result = await asyncio.wait_for(verify_video(bytes(data)), timeout=VIDEO_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        log.warning("rid=%s video verification timed out", rid)
+        raise ApiError(504, "VERIFIER_TIMEOUT", "Checking took too long. Please try again.", rid)
+    except (VerifierError, ValidationError) as e:
+        log.warning("rid=%s video verifier error: %s", rid, type(e).__name__)
+        raise ApiError(503, "VERIFIER_UNAVAILABLE", "Fact-check service is unavailable. Please try again.", rid)
+
+    ms = int((time.monotonic() - t0) * 1000)
+    log.info("rid=%s video outcome=%s ms=%d sources=%d", rid, result.outcome.value, ms, len(result.sources))
+    return VerifyResponse(**result.model_dump(), request_id=rid, language="en", latency_ms=ms)

@@ -1,10 +1,16 @@
 package com.truthlens.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -17,14 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.truthlens.app.api.ApiClient
 import com.truthlens.app.api.VerifyOutcome
+import com.truthlens.app.capture.CaptureOverlay
+import com.truthlens.app.capture.CaptureService
 import com.truthlens.app.ui.AssistantPreview
 import kotlinx.coroutines.launch
 
-/**
- * Backend test screen (Member 4). Proves the phone can reach the backend before
- * Member 1's capture and Member 3's overlay are ready. Replace or move behind a
- * debug menu once the real panel exists.
- */
+/** Entry point for the screen capture and backend smoke tests. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,16 +40,44 @@ class MainActivity : ComponentActivity() {
                     if (previewOpen) {
                         AssistantPreview(onExit = { previewOpen = false })
                     } else {
-                        BackendTestScreen(onOpenPreview = { previewOpen = true })
+                        BackendTestScreen(
+                            enableCapture = ::enableCapture,
+                            disableCapture = ::disableCapture,
+                            onOpenPreview = { previewOpen = true },
+                        )
                     }
                 }
             }
         }
     }
+
+    private fun enableCapture() {
+        if (!Settings.canDrawOverlays(this)) {
+            CaptureOverlay.message(this, "Allow TruthLens, then return and tap Enable floating button.")
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+
+        CaptureOverlay.enable(applicationContext)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
+    private fun disableCapture() {
+        CaptureOverlay.disable()
+        stopService(Intent(this, CaptureService::class.java))
+    }
 }
 
 @Composable
-private fun BackendTestScreen(onOpenPreview: () -> Unit) {
+private fun BackendTestScreen(
+    enableCapture: () -> Unit,
+    disableCapture: () -> Unit,
+    onOpenPreview: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var transcript by remember { mutableStateOf("Is this a scam?") }
     var language by remember { mutableStateOf("en") }
@@ -56,10 +88,15 @@ private fun BackendTestScreen(onOpenPreview: () -> Unit) {
         Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("TruthLens backend test", style = MaterialTheme.typography.headlineSmall)
+        Text("TruthLens screen capture", style = MaterialTheme.typography.headlineSmall)
+        Text("Enable the floating controls, open another app, then tap Record screen or Check Screen.")
+        Button(onClick = enableCapture) { Text("Enable floating button") }
+        OutlinedButton(onClick = disableCapture) { Text("Stop capture and hide button") }
         if (BuildConfig.DEBUG) {
             OutlinedButton(enabled = !busy, onClick = onOpenPreview) { Text("Assistant preview") }
         }
+
+        Text("Backend test", style = MaterialTheme.typography.headlineSmall)
         OutlinedTextField(transcript, { transcript = it }, label = { Text("Question (transcript)") },
             modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
