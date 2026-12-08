@@ -12,7 +12,7 @@ client = genai.Client(
 
 # Send a simple test message
 response = client.models.generate_content(
-    model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+    model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
     contents="Reply with exactly: Gemini connection successful."
 )
 
