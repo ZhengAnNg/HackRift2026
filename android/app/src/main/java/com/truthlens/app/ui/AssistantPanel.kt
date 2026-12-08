@@ -8,7 +8,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -56,11 +53,11 @@ fun AssistantPanel(
     verify: suspend (question: String?, language: String) -> VerifyOutcome,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    listenInForeground: (suspend (String) -> Result<String>)? = null,
+    compact: Boolean = false,
 ) {
     val context = LocalContext.current
-    val preferences = remember(context) {
-        context.getSharedPreferences("assistant", android.content.Context.MODE_PRIVATE)
-    }
+    val preferences = remember(context) { AssistantLanguage.preferences(context) }
     var language by remember(preferences) {
         mutableStateOf(AssistantLanguage.fromCode(preferences.getString("language", null)))
     }
@@ -77,6 +74,7 @@ fun AssistantPanel(
     var canRetry by remember { mutableStateOf(false) }
     var showEvidence by remember { mutableStateOf(false) }
     var verification by remember { mutableStateOf<Job?>(null) }
+    var voiceRequest by remember { mutableStateOf<Job?>(null) }
     val recognizer = remember(context) { QuestionRecognizer(context) }
     val audio = remember(context) { SpokenAnswer(context, { speaking = it }, { error = it }) }
 
@@ -91,6 +89,7 @@ fun AssistantPanel(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 recognizer.cancel()
+                voiceRequest?.cancel()
                 listening = false
                 audio.stop()
             }
@@ -141,36 +140,52 @@ fun AssistantPanel(
         if (listening || processing || result != null) return
         error = null
         listening = true
-        recognizer.listen(language, ::checkScreen) {
-            listening = false
-            error = it
+        if (listenInForeground == null) {
+            recognizer.listen(language, ::checkScreen) {
+                listening = false
+                error = it
+            }
+        } else {
+            voiceRequest = scope.launch {
+                try {
+                    listenInForeground(language.apiCode).fold(::checkScreen) {
+                        error = it.message
+                    }
+                } finally {
+                    listening = false
+                }
+            }
         }
     }
 
-    val microphonePermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    val onMicrophonePermission: (Boolean) -> Unit = { granted ->
         if (granted) listen()
         else error = language.text("Microphone access is off. You can still use Check screen.",
             "未开启麦克风权限。你仍然可以直接检查屏幕。")
     }
+    val microphonePermission = if (listenInForeground == null) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), onMicrophonePermission)
+    } else null
 
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(if (compact) 12.dp else 24.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
     ) {
-        Text("TruthLens", style = MaterialTheme.typography.headlineLarge,
-            modifier = Modifier.semantics { heading() })
-        Box {
+        if (!compact) {
+            Text("TruthLens", style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.semantics { heading() })
             OutlinedButton(
                 onClick = { languageMenuOpen = true },
                 enabled = !listening && !processing,
             ) {
                 Text(language.text("Language · English", "语言 · 普通话"))
             }
-            DropdownMenu(expanded = languageMenuOpen, onDismissRequest = { languageMenuOpen = false }) {
+        }
+        if (!compact && languageMenuOpen) {
+            Column {
                 AssistantLanguage.entries.forEach { option ->
-                    DropdownMenuItem(text = { Text(option.text("English", "普通话")) }, onClick = {
+                    PanelButton(option.text("English", "普通话")) {
                         languageMenuOpen = false
                         if (option != language) {
                             audio.stop()
@@ -180,7 +195,7 @@ fun AssistantPanel(
                             language = option
                             preferences.edit().putString("language", option.apiCode).apply()
                         }
-                    })
+                    }
                 }
             }
         }
@@ -201,21 +216,25 @@ fun AssistantPanel(
 
         val answer = result
         if (answer == null) {
-            if (listening || processing) {
+            if (!compact && (listening || processing)) {
                 PanelButton(language.text("Cancel", "取消")) {
                     recognizer.cancel()
                     verification?.cancel()
                     listening = false
                 }
-            } else {
-                if (canRetry) PanelButton(language.text("Retry", "重试")) { checkScreen(retryQuestion) }
+            } else if (!listening && !processing) {
+                if (!compact && canRetry) {
+                    PanelButton(language.text("Retry", "重试")) { checkScreen(retryQuestion) }
+                }
+                if (compact) PanelButton(language.text("Check screen", "检查屏幕")) { checkScreen(null) }
                 PanelButton(language.text("Ask by voice", "语音提问")) {
-                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    if (listenInForeground != null ||
+                        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED
                     ) listen()
-                    else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    else microphonePermission?.launch(Manifest.permission.RECORD_AUDIO)
                 }
-                PanelButton(language.text("Check screen", "检查屏幕")) { checkScreen(null) }
+                if (!compact) PanelButton(language.text("Check screen", "检查屏幕")) { checkScreen(null) }
             }
         } else {
             val (symbol, label) = answer.verdictHeading()
@@ -293,7 +312,7 @@ fun AssistantPanel(
             }
         }
 
-        OutlinedButton(
+        if (!compact) OutlinedButton(
             onClick = {
                 recognizer.cancel()
                 verification?.cancel()

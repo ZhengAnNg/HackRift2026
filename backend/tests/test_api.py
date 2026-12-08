@@ -1,5 +1,6 @@
 import io
 import os
+import sys
 from types import SimpleNamespace
 
 os.environ["APP_KEY"] = "test-key"
@@ -15,6 +16,14 @@ H = {"X-App-Key": "test-key"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 FIELDS = ["outcome", "verdict", "claim", "summary", "explanation", "recommendation", "spoken_response",
           "indicators", "sources", "clarification_question", "language", "request_id", "latency_ms"]
+
+
+def test_missing_live_screenshot_verifier_returns_structured_error(monkeypatch):
+    monkeypatch.setenv("VERIFIER", "real")
+    monkeypatch.setitem(sys.modules, "app.real_verifier", None)
+    response = post("Is this true?")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "VERIFIER_UNAVAILABLE"
 
 
 def post(transcript=None, img=PNG, headers=H, **form):

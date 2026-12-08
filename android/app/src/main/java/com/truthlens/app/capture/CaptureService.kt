@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -22,6 +23,7 @@ import android.os.Looper
 import android.view.WindowManager
 import android.view.WindowInsets
 import java.io.IOException
+import java.nio.ByteBuffer
 
 class CaptureService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -170,18 +172,22 @@ class CaptureService : Service() {
 
         try {
             val image = output.acquireLatestImage() ?: return
-            val captured = image.use {
+            val frame = image.use {
                 val plane = it.planes.single()
                 NativeFrame.copyVisibleRgba(
                     plane.buffer.slice(), it.width, it.height, plane.rowStride, plane.pixelStride,
                     contentBounds.left, contentBounds.top, contentBounds.right, contentBounds.bottom
-                ) != null
+                )?.let { pixels ->
+                    Bitmap.createBitmap(it.width, it.height, Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+                    }
+                }
             }
-            finishCapture(if (captured) {
+            finishCapture(if (frame != null) {
                 "Screen captured."
             } else {
                 "The screen is blank or protected. Open a different screen and try again."
-            })
+            }, frame = frame)
         } catch (_: RuntimeException) {
             finishCapture("Couldn't read the screen image. Try again.")
         }
@@ -208,7 +214,7 @@ class CaptureService : Service() {
         finishCapture(status, keepRecording = recording != null)
     }
 
-    private fun finishCapture(status: String, keepRecording: Boolean = false) {
+    private fun finishCapture(status: String, keepRecording: Boolean = false, frame: Bitmap? = null) {
         val id = requestId
         requestId = null
         // Disconnect the producer before asking MediaRecorder to finalize the MP4.
@@ -225,7 +231,9 @@ class CaptureService : Service() {
                 keepRecording -> "Couldn't save this recording. Try recording for a little longer."
                 else -> status
             }
-            CaptureOverlay.complete(this, id, message, clip)
+            CaptureOverlay.complete(this, id, message, clip, frame)
+        } else {
+            frame?.recycle()
         }
     }
 

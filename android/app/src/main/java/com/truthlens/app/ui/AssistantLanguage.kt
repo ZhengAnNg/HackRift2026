@@ -1,5 +1,6 @@
 package com.truthlens.app.ui
 
+import android.content.Context
 import java.util.Locale
 
 internal enum class AssistantLanguage(val apiCode: String, val speechTag: String) {
@@ -13,6 +14,8 @@ internal enum class AssistantLanguage(val apiCode: String, val speechTag: String
         if (this == MANDARIN) mandarin else english
 
     companion object {
+        fun preferences(context: Context) = context.getSharedPreferences("assistant", Context.MODE_PRIVATE)
+
         fun fromCode(code: String?): AssistantLanguage =
             if (code == "zh") MANDARIN else ENGLISH
     }

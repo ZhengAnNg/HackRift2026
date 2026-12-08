@@ -52,6 +52,6 @@ class ConsentActivity : Activity() {
     }
 
     private companion object {
-        const val REQUEST_CONSENT = 1
+        private const val REQUEST_CONSENT = 1
     }
 }

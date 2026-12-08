@@ -83,7 +83,11 @@ async def verify(
     if transcript and len(transcript) > MAX_TRANSCRIPT:
         raise ApiError(400, "INVALID_REQUEST", f"transcript over {MAX_TRANSCRIPT} chars.", rid)
 
-    data = await image.read(MAX_BYTES + 1)  # held in memory only, never written to disk
+    # Release the multipart parser's temporary upload as soon as the bounded read finishes.
+    try:
+        data = await image.read(MAX_BYTES + 1)
+    finally:
+        await image.close()
     if len(data) > MAX_BYTES:
         raise ApiError(413, "IMAGE_TOO_LARGE", f"Image over {MAX_BYTES // (1024*1024)} MB.", rid)
     if not data:
@@ -92,8 +96,8 @@ async def verify(
     if mime not in ALLOWED_MIME:
         raise ApiError(415, "UNSUPPORTED_IMAGE", "Use JPEG, PNG or WebP.", rid)
 
-    verifier = get_verifier()
     try:
+        verifier = get_verifier()
         result = await asyncio.wait_for(verifier(data, mime, transcript, language), timeout=TIMEOUT_S)
     except asyncio.TimeoutError:
         log.warning("rid=%s verify timeout after %.0fs", rid, TIMEOUT_S)

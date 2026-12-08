@@ -3,17 +3,22 @@ package com.truthlens.app.api
 import android.graphics.Bitmap
 import com.truthlens.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /**
  * Single entry point to the backend. Usage (from a coroutine):
@@ -82,7 +87,7 @@ object ApiClient {
             execute(videoHttp, req)
         }
 
-    private fun post(jpeg: ByteArray, transcript: String?, language: String): VerifyOutcome {
+    private suspend fun post(jpeg: ByteArray, transcript: String?, language: String): VerifyOutcome {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("image", "screen.jpg", jpeg.toRequestBody("image/jpeg".toMediaType()))
             .addFormDataPart("language", language)
@@ -96,28 +101,45 @@ object ApiClient {
         return execute(http, req)
     }
 
-    private fun execute(client: OkHttpClient, req: Request): VerifyOutcome {
-        return try {
-            client.newCall(req).execute().use { r ->
-                val text = r.body?.string().orEmpty()
-                if (r.isSuccessful) {
-                    VerifyOutcome.Ok(json.decodeFromString(VerifyResponse.serializer(), text))
-                } else {
-                    val err = runCatching { json.decodeFromString(ErrorEnvelope.serializer(), text).error }.getOrNull()
-                    mapError(err?.code ?: "HTTP_${r.code}", err?.retryable)
+    private suspend fun execute(client: OkHttpClient, req: Request): VerifyOutcome =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(req)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(mapError("NETWORK"))
                 }
-            }
-        } catch (e: IOException) {
-            mapError("NETWORK")
-        } catch (e: kotlinx.serialization.SerializationException) {
-            mapError("BAD_RESPONSE")
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use(::readResponse)
+                    } catch (_: IOException) {
+                        mapError("NETWORK")
+                    } catch (_: kotlinx.serialization.SerializationException) {
+                        mapError("BAD_RESPONSE")
+                    }
+                    continuation.resume(outcome)
+                }
+            })
+        }
+
+    private fun readResponse(r: Response): VerifyOutcome {
+        val text = r.body?.string().orEmpty()
+        return if (r.isSuccessful) {
+            VerifyOutcome.Ok(json.decodeFromString(VerifyResponse.serializer(), text))
+        } else {
+            val error = runCatching { json.decodeFromString(ErrorEnvelope.serializer(), text).error }.getOrNull()
+            mapError(error?.code ?: "HTTP_${r.code}", error?.retryable)
         }
     }
 
     private fun mapError(code: String, serverRetryable: Boolean? = null): VerifyOutcome.Failed = when (code) {
         "VERIFIER_UNAVAILABLE", "VERIFIER_TIMEOUT" ->
             VerifyOutcome.Failed(code, "Fact-check is busy. Please try again.", canRetry = true)
-        "NETWORK" -> VerifyOutcome.Failed(code, "No internet connection.", canRetry = true)
+        "NETWORK" -> VerifyOutcome.Failed(
+            code, "Couldn’t reach the TruthLens server. Check the server connection and try again.",
+            canRetry = true,
+        )
         "UNAUTHORIZED" -> VerifyOutcome.Failed(code, "App not set up. Check the app key.", canRetry = false)
         "UNSUPPORTED_VIDEO", "VIDEO_TOO_LARGE" ->
             VerifyOutcome.Failed(code, "Share an MP4 video no larger than 10 MiB.", canRetry = false)

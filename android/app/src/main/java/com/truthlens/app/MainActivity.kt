@@ -20,15 +20,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.truthlens.app.api.ApiClient
 import com.truthlens.app.api.VerifyOutcome
 import com.truthlens.app.capture.CaptureOverlay
 import com.truthlens.app.capture.CaptureService
 import com.truthlens.app.ui.AssistantPreview
+import com.truthlens.app.ui.AssistantLanguage
 import kotlinx.coroutines.launch
 
-/** Entry point for the screen capture and backend smoke tests. */
+/** Entry point for TruthLens settings and optional debug tools. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,9 +42,9 @@ class MainActivity : ComponentActivity() {
                     if (previewOpen) {
                         AssistantPreview(onExit = { previewOpen = false })
                     } else {
-                        BackendTestScreen(
-                            enableCapture = ::enableCapture,
-                            disableCapture = ::disableCapture,
+                        HomeScreen(
+                            enableOverlay = ::enableCapture,
+                            disableOverlay = ::disableCapture,
                             onOpenPreview = { previewOpen = true },
                         )
                     }
@@ -73,29 +75,67 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BackendTestScreen(
-    enableCapture: () -> Unit,
-    disableCapture: () -> Unit,
+private fun HomeScreen(
+    enableOverlay: () -> Unit,
+    disableOverlay: () -> Unit,
     onOpenPreview: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val preferences = remember(context) { AssistantLanguage.preferences(context) }
+    var language by remember { mutableStateOf(AssistantLanguage.fromCode(preferences.getString("language", null))) }
+    var developerToolsOpen by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("TruthLens", style = MaterialTheme.typography.headlineSmall)
+        Text("Tap the floating eye to check your screen or ask a question. Drag it to move it.")
+        Button(onClick = enableOverlay) { Text("Enable floating button") }
+        OutlinedButton(onClick = disableOverlay) { Text("Stop capture and hide button") }
+
+        Text("Assistant language", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistantLanguage.entries.forEach { option ->
+                FilterChip(
+                    selected = language == option,
+                    onClick = {
+                        language = option
+                        preferences.edit().putString("language", option.apiCode).apply()
+                    },
+                    label = { Text(option.text("English", "普通话")) },
+                )
+            }
+        }
+        OutlinedButton(onClick = { CaptureOverlay.startRecording(context.applicationContext) }) {
+            Text("Record screen")
+        }
+        if (CaptureOverlay.hasRecordedClip) {
+            OutlinedButton(onClick = { CaptureOverlay.reviewClip(context.applicationContext) }) {
+                Text("Review clip")
+            }
+        }
+        if (BuildConfig.DEBUG) {
+            OutlinedButton(onClick = { developerToolsOpen = !developerToolsOpen }) {
+                Text(if (developerToolsOpen) "Hide developer tools" else "Developer tools")
+            }
+            if (developerToolsOpen) {
+                OutlinedButton(onClick = onOpenPreview) { Text("Assistant preview") }
+                BackendTestScreen()
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackendTestScreen() {
     val scope = rememberCoroutineScope()
     var transcript by remember { mutableStateOf("Is this a scam?") }
     var language by remember { mutableStateOf("en") }
     var output by remember { mutableStateOf("Backend: ${BuildConfig.API_BASE_URL}") }
     var busy by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("TruthLens screen capture", style = MaterialTheme.typography.headlineSmall)
-        Text("Enable the floating button, then tap it to open the capture controls. Drag it to move it.")
-        Button(onClick = enableCapture) { Text("Enable floating button") }
-        OutlinedButton(onClick = disableCapture) { Text("Stop capture and hide button") }
-        if (BuildConfig.DEBUG) {
-            OutlinedButton(enabled = !busy, onClick = onOpenPreview) { Text("Assistant preview") }
-        }
-
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Backend test", style = MaterialTheme.typography.headlineSmall)
         OutlinedTextField(transcript, { transcript = it }, label = { Text("Question (transcript)") },
             modifier = Modifier.fillMaxWidth())

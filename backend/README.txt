@@ -8,7 +8,8 @@ RUN LOCALLY (Python 3.11+)
   cp .env.example .env               then set APP_KEY to a long random string
   uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
   Open http://localhost:8000/docs to try it in the browser.
-  Tests: python -m pytest tests -q
+  Tests: python -m pytest -q
+  Run the Gemini smoke scripts directly when a Gemini key is configured.
 
 QUICK CHECK
   curl http://localhost:8000/health
@@ -51,7 +52,8 @@ HTTPS FOR THE PHONE (pick one)
      Uses backend/Dockerfile. Put GEMINI_API_KEY in Secret Manager (--set-secrets).
 
 PRIVACY DEFAULTS
-  Image is read into memory, passed to the verifier, then dropped. Never written to disk.
+  The verifier receives the image in memory. Multipart parsing can spool the upload
+  to a temporary file, which the endpoint closes after reading. No screenshots are retained.
   Logs hold request id, verdict, language, mime, latency, source count. No image, no transcript.
   All keys come from .env (server side). The app only holds APP_KEY, which just stops
   strangers using the tunnel URL; it is not a real secret.

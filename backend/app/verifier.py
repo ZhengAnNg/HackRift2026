@@ -71,6 +71,9 @@ async def stub_verify(image: bytes, mime: str, transcript: str | None, language:
 
 def get_verifier():
     if os.getenv("VERIFIER", "stub").strip().lower() == "real":
-        from .real_verifier import verify  # Member 2's module
+        try:
+            from .real_verifier import verify  # Member 2's module
+        except ImportError as error:
+            raise VerifierError("Real screenshot verifier could not be loaded") from error
         return verify
     return stub_verify

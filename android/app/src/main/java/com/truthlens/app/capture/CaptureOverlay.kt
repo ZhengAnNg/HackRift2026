@@ -2,6 +2,7 @@ package com.truthlens.app.capture
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -14,40 +15,80 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.truthlens.app.R
+import com.truthlens.app.api.ApiClient
+import com.truthlens.app.api.VerifyOutcome
+import com.truthlens.app.ui.AssistantPanel
+import kotlinx.coroutines.CompletableDeferred
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // Owned by the app process. All methods are called on the main thread.
 internal object CaptureOverlay {
-    private var controls: LinearLayout? = null
+    private var controls: ComposeView? = null
     private var trigger: ImageButton? = null
     private var refreshPlacement: (() -> Unit)? = null
-    private var reviewButton: Button? = null
-    private var recordedClip: File? = null
+    private var lifecycle: OverlayLifecycle? = null
+    private var voiceSession: VoiceSession? = null
+    private var voiceSequence = 0L
+    private var pendingScreenshot: CompletableDeferred<Screenshot>? = null
+    private val recordedClip = mutableStateOf<File?>(null)
+    val hasRecordedClip: Boolean get() = recordedClip.value?.isFile == true
     var requestId = 0L
         private set
     private var busy = false
     private var expanded = false
 
+    private data class Screenshot(val frame: Bitmap?, val message: String)
+
+    private class VoiceSession(val id: Long) {
+        val result = CompletableDeferred<Result<String>>()
+        var dismiss: (() -> Unit)? = null
+    }
+
     fun enable(context: Context) {
         if (trigger != null || !Settings.canDrawOverlays(context)) return
 
         val windows = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val record = makeButton(context, "Record screen") {
-            requestCapture(context, recordVideo = true)
+        val owner = OverlayLifecycle()
+        val maxMenuHeight = mutableIntStateOf(360)
+        val buttons = ComposeView(context).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            background = surface(context, INK, 20, TEAL)
+            clipToOutline = true
+            setContent {
+                MaterialTheme {
+                    Surface {
+                        AssistantPanel(
+                            verify = { question, language -> verifyScreen(context, question, language) },
+                            modifier = Modifier.heightIn(max = maxMenuHeight.intValue.dp),
+                            listenInForeground = { language -> listenInForeground(context, language) },
+                            compact = true,
+                            onClose = {
+                                expanded = false
+                                updateControls()
+                            },
+                        )
+                    }
+                }
+            }
         }
-        val screenshot = makeButton(context, "Check Screen") {
-            requestCapture(context, recordVideo = false)
-        }
-        val review = makeButton(context, "Review clip") { reviewClip(context) }
         val preferences = context.getSharedPreferences("floating_button", Context.MODE_PRIVATE)
         val buttonSize = context.dp(62)
         var dockRight = preferences.getBoolean("right", true)
@@ -66,14 +107,6 @@ internal object CaptureOverlay {
                 updateControls()
             }
         }
-        val buttons = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
-            background = surface(context, INK, 20, TEAL)
-            addView(screenshot)
-            addView(record)
-            addView(review)
-        }
         fun windowParams(width: Int, height: Int) = WindowManager.LayoutParams(
             width,
             height,
@@ -82,25 +115,33 @@ internal object CaptureOverlay {
             PixelFormat.TRANSLUCENT
         )
         val params = windowParams(buttonSize, buttonSize)
-        val menuParams = windowParams(context.dp(224), WindowManager.LayoutParams.WRAP_CONTENT)
+        val menuParams = windowParams(context.dp(280), WindowManager.LayoutParams.WRAP_CONTENT)
         val margin = context.dp(8)
         fun verticalTravel(availableHeight: Int): Int =
             (availableHeight - buttonSize - 2 * margin).coerceAtLeast(0)
 
         fun placeMenu(available: Point, buttonLeft: Int) {
-            if (!expanded || toggle.visibility != View.VISIBLE || !toggle.isAttachedToWindow) {
+            if (!expanded || !toggle.isAttachedToWindow) {
                 if (buttons.isAttachedToWindow) windows.removeViewImmediate(buttons)
                 return
             }
-            val width = context.dp(224).coerceAtMost(available.x)
-            buttons.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(available.y, View.MeasureSpec.AT_MOST),
-            )
-            val height = buttons.measuredHeight
+            // Keep the composition alive while Android prompts for capture consent.
+            if (toggle.visibility != View.VISIBLE) {
+                buttons.visibility = View.GONE
+                return
+            }
+            buttons.visibility = View.VISIBLE
+            val width = context.dp(280).coerceAtMost(available.x)
             val gap = context.dp(6)
             val below = params.y + buttonSize + gap
-            val top = if (below + height <= available.y) below else params.y - gap - height
+            val belowSpace = available.y - below
+            val aboveSpace = params.y - gap
+            val openBelow = belowSpace >= context.dp(360) || belowSpace >= aboveSpace
+            val space = if (openBelow) belowSpace else aboveSpace
+            maxMenuHeight.intValue = (space / context.resources.displayMetrics.density)
+                .toInt().coerceIn(1, 360)
+            val height = buttons.height.coerceAtMost(context.dp(maxMenuHeight.intValue))
+            val top = if (openBelow) below else params.y - gap - height
             val x = if (dockRight) buttonLeft + buttonSize - width else buttonLeft
             val nextX = x.coerceIn(0, (available.x - width).coerceAtLeast(0))
             val nextY = top.coerceIn(0, (available.y - height).coerceAtLeast(0))
@@ -195,15 +236,21 @@ internal object CaptureOverlay {
         toggle.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!dragging) toggle.post { if (trigger === toggle && !dragging) place() }
         }
+        buttons.addOnLayoutChangeListener { _, _, top, _, bottom, _, previousTop, _, previousBottom ->
+            if (bottom - top != previousBottom - previousTop) {
+                buttons.post { if (controls === buttons && !dragging) place() }
+            }
+        }
         try {
             place()
             windows.addView(toggle, params)
             controls = buttons
             trigger = toggle
+            lifecycle = owner
             refreshPlacement = { place() }
-            reviewButton = review
             updateControls()
         } catch (_: RuntimeException) {
+            owner.destroy()
             message(context, "Couldn't show the floating button. Check overlay permission.")
         }
     }
@@ -217,16 +264,26 @@ internal object CaptureOverlay {
 
     fun showRecording(id: Long) {
         if (!isPending(id)) return
-        recordedClip = null
+        recordedClip.value = null
     }
 
-    fun complete(context: Context, id: Long, status: String, clip: File? = null) {
-        if (!isPending(id)) return
+    fun complete(context: Context, id: Long, status: String, clip: File? = null, frame: Bitmap? = null) {
+        if (!isPending(id)) {
+            frame?.recycle()
+            return
+        }
 
+        val screenshot = pendingScreenshot
+        pendingScreenshot = null
         busy = false
-        if (clip != null) recordedClip = clip
+        if (clip != null) recordedClip.value = clip
         updateControls()
-        message(context, status)
+        if (screenshot == null) {
+            frame?.recycle()
+            message(context, status)
+        } else if (!screenshot.complete(Screenshot(frame, status))) {
+            frame?.recycle()
+        }
     }
 
     fun disable() {
@@ -235,7 +292,11 @@ internal object CaptureOverlay {
         controls = null
         trigger = null
         refreshPlacement = null
-        reviewButton = null
+        cancelVoice()
+        pendingScreenshot?.cancel()
+        pendingScreenshot = null
+        lifecycle?.destroy()
+        lifecycle = null
         busy = false
         expanded = false
         if (view != null && view.isAttachedToWindow) {
@@ -249,26 +310,82 @@ internal object CaptureOverlay {
         Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     }
 
-    private fun makeButton(context: Context, label: String, click: () -> Unit) =
-        Button(context).apply {
-            text = label
-            textSize = 16f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = surface(context, ACTION, 12, ACTION)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = context.dp(4) }
-            filterTouchesWhenObscured = true
-            setOnClickListener { click() }
-        }
-
     private fun updateControls() {
-        reviewButton?.visibility = if (recordedClip?.isFile == true) View.VISIBLE else View.GONE
+        if (!expanded) cancelVoice()
         trigger?.contentDescription = if (expanded) "Close TruthLens controls" else "Open TruthLens controls"
         trigger?.alpha = if (expanded) 1f else COLLAPSED_ALPHA
         trigger?.visibility = View.VISIBLE
         refreshPlacement?.invoke()
+    }
+
+    fun startRecording(context: Context) {
+        requestCapture(context, recordVideo = true)
+    }
+
+    private suspend fun verifyScreen(context: Context, question: String?, language: String): VerifyOutcome {
+        if (busy) return VerifyOutcome.Failed("CAPTURE_BUSY", "A screen capture is already running.", true)
+
+        val pending = CompletableDeferred<Screenshot>()
+        pendingScreenshot = pending
+        requestCapture(context, recordVideo = false)
+        val result = try {
+            pending.await()
+        } finally {
+            if (pendingScreenshot === pending) {
+                pendingScreenshot = null
+                pending.cancel()
+                busy = false
+                context.stopService(Intent(context, CaptureService::class.java))
+                updateControls()
+            }
+        }
+        val frame = result.frame
+            ?: return VerifyOutcome.Failed("CAPTURE_FAILED", result.message, true)
+        try {
+            return ApiClient.verify(frame, question, language)
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    private suspend fun listenInForeground(context: Context, language: String): Result<String> {
+        cancelVoice()
+        val session = VoiceSession(++voiceSequence)
+        voiceSession = session
+        try {
+            context.startActivity(Intent(context, VoiceCaptureActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                putExtra(EXTRA_REQUEST, session.id)
+                putExtra(VoiceCaptureActivity.EXTRA_LANGUAGE, language)
+            })
+        } catch (_: RuntimeException) {
+            voiceSession = null
+            return Result.failure(IllegalStateException("Couldn’t start listening. Try again or use Check screen."))
+        }
+        return try {
+            session.result.await()
+        } finally {
+            if (voiceSession === session) cancelVoice()
+        }
+    }
+
+    fun attachVoiceActivity(id: Long, dismiss: () -> Unit): Boolean {
+        val session = voiceSession?.takeIf { it.id == id } ?: return false
+        session.dismiss = dismiss
+        return true
+    }
+
+    fun finishVoice(id: Long, result: Result<String>) {
+        val session = voiceSession?.takeIf { it.id == id } ?: return
+        voiceSession = null
+        session.result.complete(result)
+    }
+
+    private fun cancelVoice() {
+        val session = voiceSession ?: return
+        voiceSession = null
+        session.result.cancel()
+        session.dismiss?.invoke()
     }
 
     @Suppress("DEPRECATION")
@@ -308,8 +425,8 @@ internal object CaptureOverlay {
         }
     }
 
-    private fun reviewClip(context: Context) {
-        val clip = recordedClip ?: return
+    fun reviewClip(context: Context) {
+        val clip = recordedClip.value ?: return
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.recordings", clip)
             context.startActivity(Intent(Intent.ACTION_SEND).apply {
@@ -328,5 +445,4 @@ internal object CaptureOverlay {
     private const val COLLAPSED_ALPHA = 0.4f
     private val TEAL = Color.rgb(88, 224, 199)
     private val INK = Color.rgb(14, 33, 40)
-    private val ACTION = Color.rgb(34, 68, 77)
 }
