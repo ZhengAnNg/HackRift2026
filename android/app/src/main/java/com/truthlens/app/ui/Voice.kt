@@ -8,20 +8,39 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
 import java.util.UUID
 
 internal class QuestionRecognizer(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
 
-    fun listen(onQuestion: (String) -> Unit, onError: (String) -> Unit) {
+    fun listen(
+        language: AssistantLanguage,
+        onQuestion: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         cancel()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onError("Voice recognition is unavailable. You can still use Check screen.")
+            onError(language.text(
+                "Voice recognition is unavailable. You can still use Check screen.",
+                "此设备无法使用语音识别。你仍然可以直接检查屏幕。",
+            ))
             return
         }
 
-        val session = SpeechRecognizer.createSpeechRecognizer(context)
+        val startError = language.text(
+            "Voice recognition could not start. You can still use Check screen.",
+            "无法启动语音识别。你可以直接检查屏幕，或切换到 English。",
+        )
+        val noQuestion = language.text(
+            "I didn’t hear a question. Try again or use Check screen.",
+            "没有听到问题。请重试或直接检查屏幕。",
+        )
+        val session = try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (_: RuntimeException) {
+            onError(startError)
+            return
+        }
         recognizer = session
         session.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle?) {
@@ -29,7 +48,7 @@ internal class QuestionRecognizer(private val context: Context) {
                 val question = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull { it.isNotBlank() }?.trim()
                 cancel()
-                if (question == null) onError("I didn’t hear a question. Try again or use Check screen.")
+                if (question == null) onError(noQuestion)
                 else onQuestion(question)
             }
 
@@ -38,10 +57,17 @@ internal class QuestionRecognizer(private val context: Context) {
                 cancel()
                 onError(when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        "I didn’t hear a question. Try again or use Check screen."
+                        noQuestion
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                        "Microphone access is off. You can still use Check screen."
-                    else -> "Voice recognition stopped. Try again or use Check screen."
+                        language.text("Microphone access is off. You can still use Check screen.",
+                            "未开启麦克风权限。你仍然可以直接检查屏幕。")
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> language.text(
+                        "English recognition is unavailable. You can still use Check screen.",
+                        "此设备无法使用普通话语音识别。你可以直接检查屏幕，或切换到 English。",
+                    )
+                    else -> language.text("Voice recognition stopped. Try again or use Check screen.",
+                        "语音识别已停止。请重试或直接检查屏幕。")
                 })
             }
 
@@ -56,19 +82,22 @@ internal class QuestionRecognizer(private val context: Context) {
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-SG")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.speechTag)
         try {
             session.startListening(intent)
         } catch (_: RuntimeException) {
             cancel()
-            onError("Voice recognition could not start. You can still use Check screen.")
+            onError(startError)
         }
     }
 
     fun cancel() {
         val session = recognizer
         recognizer = null
-        session?.destroy()
+        session?.let {
+            it.cancel()
+            it.destroy()
+        }
     }
 }
 
@@ -81,7 +110,7 @@ internal class SpokenAnswer(
     private var ready = false
     private var initialized = false
     private var closed = false
-    private var pending: String? = null
+    private var pending: Pair<String, AssistantLanguage>? = null
     private var activeId: String? = null
 
     private val engine = TextToSpeech(context.applicationContext) { status ->
@@ -91,16 +120,21 @@ internal class SpokenAnswer(
     private fun initialize(status: Int) {
         if (closed) return
         initialized = true
-        ready = status == TextToSpeech.SUCCESS && engine.setLanguage(Locale.ENGLISH) >= 0
+        ready = status == TextToSpeech.SUCCESS
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = Unit
             override fun onDone(utteranceId: String?) = finish(utteranceId, failed = false)
             @Deprecated("Required by UtteranceProgressListener")
             override fun onError(utteranceId: String?) = finish(utteranceId, failed = true)
+            override fun onError(utteranceId: String?, errorCode: Int) =
+                finish(utteranceId, failed = true)
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) =
+                finish(utteranceId, failed = false)
         })
         val answer = pending
         pending = null
-        if (answer != null) speak(answer)
+        if (answer != null) speak(answer.first, answer.second)
     }
 
     private fun finish(id: String?, failed: Boolean) {
@@ -113,14 +147,18 @@ internal class SpokenAnswer(
         }
     }
 
-    fun speak(text: String) {
+    fun speak(text: String, language: AssistantLanguage) {
         stop()
         if (!initialized) {
-            pending = text
+            pending = text to language
+            onSpeakingChanged(true)
             return
         }
-        if (!ready) {
-            onError("English audio is unavailable. You can still read the result.")
+        if (!ready || engine.setLanguage(language.voiceLocale) < TextToSpeech.LANG_AVAILABLE) {
+            onError(language.text(
+                "English audio is unavailable. You can still read the result.",
+                "此设备无法播放普通话。你可以阅读结果，或切换到 English 后重新检查。",
+            ))
             return
         }
         val id = UUID.randomUUID().toString()
