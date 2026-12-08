@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.truthlens.app.api.ApiClient
 import com.truthlens.app.api.VerifyOutcome
+import com.truthlens.app.ui.AssistantPreview
 import kotlinx.coroutines.launch
 
 /**
@@ -26,12 +28,24 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { BackendTestScreen() } }
+        setContent {
+            MaterialTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    var previewOpen by remember { mutableStateOf(false) }
+                    BackHandler(previewOpen) { previewOpen = false }
+                    if (previewOpen) {
+                        AssistantPreview(onExit = { previewOpen = false })
+                    } else {
+                        BackendTestScreen(onOpenPreview = { previewOpen = true })
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun BackendTestScreen() {
+private fun BackendTestScreen(onOpenPreview: () -> Unit) {
     val scope = rememberCoroutineScope()
     var transcript by remember { mutableStateOf("Is this a scam?") }
     var language by remember { mutableStateOf("en") }
@@ -39,10 +53,13 @@ private fun BackendTestScreen() {
     var busy by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("TruthLens backend test", style = MaterialTheme.typography.headlineSmall)
+        if (BuildConfig.DEBUG) {
+            OutlinedButton(enabled = !busy, onClick = onOpenPreview) { Text("Assistant preview") }
+        }
         OutlinedTextField(transcript, { transcript = it }, label = { Text("Question (transcript)") },
             modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
