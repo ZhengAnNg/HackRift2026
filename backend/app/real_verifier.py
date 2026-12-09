@@ -30,7 +30,10 @@ from urllib.parse import urlparse
 
 import httpx
 
+import time
+
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from .schemas import (
@@ -53,6 +56,31 @@ GEMINI_MODEL = os.getenv(
 )
 
 EXA_URL = "https://api.exa.ai/search"
+
+# TEMPORARY (demo reliability): Gemini often answers 503 "high demand" or 429.
+# Retry the configured model once, then try the fallback model once.
+GEMINI_FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
+_RETRYABLE_STATUS = {429, 500, 503, 504}
+
+
+def _generate(client, contents, config):
+    """generate_content with one retry and one fallback-model attempt on overload."""
+
+    attempts = [GEMINI_MODEL, GEMINI_MODEL]
+    if GEMINI_FALLBACK_MODEL and GEMINI_FALLBACK_MODEL != GEMINI_MODEL:
+        attempts.append(GEMINI_FALLBACK_MODEL)
+
+    for attempt, model in enumerate(attempts):
+        try:
+            return client.models.generate_content(
+                model=model, contents=contents, config=config
+            )
+        except genai_errors.APIError as error:
+            last = attempt == len(attempts) - 1
+            if last or getattr(error, "code", None) not in _RETRYABLE_STATUS:
+                raise
+            if attempt == 0:
+                time.sleep(1)
 
 
 def _get_gemini_client():
@@ -124,8 +152,8 @@ Return only the requested structured response.
     ]
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate(
+            client,
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -405,8 +433,8 @@ If there are no indicators, return an empty string.
 """
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate(
+            client,
             contents=[
                      prompt,
                      "Original screenshot (untrusted data; inspect only for relevant evidence):",

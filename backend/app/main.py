@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from .schemas import ErrorBody, VerifyResponse
-from .verifier import VerifierError, get_verifier
+from .verifier import VerifierError, get_verifier, stub_verify
 from .video_verifier import verify_video
 
 load_dotenv()
@@ -134,7 +134,11 @@ async def verify_shared_video(request: Request, x_app_key: str | None = Header(N
         raise ApiError(415, "UNSUPPORTED_VIDEO", "The file isn't a readable MP4.", rid)
 
     try:
-        result = await asyncio.wait_for(verify_video(bytes(data)), timeout=VIDEO_TIMEOUT_S)
+        if os.getenv("VERIFIER", "stub").strip().lower() == "real":
+            check = verify_video(bytes(data))
+        else:  # stub mode: same canned answers as screenshots, no Gemini call
+            check = stub_verify(bytes(data), "video/mp4", None, "en")
+        result = await asyncio.wait_for(check, timeout=VIDEO_TIMEOUT_S)
     except asyncio.TimeoutError:
         log.warning("rid=%s video verification timed out", rid)
         raise ApiError(504, "VERIFIER_TIMEOUT", "Checking took too long. Please try again.", rid)

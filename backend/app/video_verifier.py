@@ -77,7 +77,14 @@ async def verify_video(video: bytes) -> VerifyResult:
                     response_schema=VideoAssessment,
                 ),
             )
-    except (errors.APIError, HTTPError, OSError) as exc:
+    except errors.APIError as exc:
+        # Google Search grounding has its own small quota and returns 429 when it runs out.
+        # Fall back to the screenshot pipeline (Gemini reads the clip, Exa finds the evidence).
+        if exc.code == 429 and os.getenv("EXA_API_KEY"):
+            from .real_verifier import verify as verify_with_exa
+            return await verify_with_exa(video, "video/mp4", None, "en")
+        raise VerifierError("Gemini request failed") from exc
+    except (HTTPError, OSError) as exc:
         raise VerifierError("Gemini request failed") from exc
 
     assessment = VideoAssessment.model_validate_json(response.text or "")

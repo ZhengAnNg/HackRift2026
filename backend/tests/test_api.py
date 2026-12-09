@@ -80,12 +80,24 @@ def test_video_forwards_original_bytes(monkeypatch):
 
     async def fake_verify(video):
         assert video == clip
-        return await main.get_verifier()(b"", "image/png", None, "en")
+        return await main.stub_verify(b"", "image/png", None, "en")
 
+    monkeypatch.setenv("VERIFIER", "real")
     monkeypatch.setattr(main, "verify_video", fake_verify)
     response = c.post("/api/verify/video", content=clip, headers={**H, "Content-Type": "video/mp4"})
     assert response.status_code == 200, response.text
     assert all(field in response.json() for field in FIELDS)
+
+
+def test_video_uses_stub_in_stub_mode(monkeypatch):
+    async def unexpected_verifier(_):
+        pytest.fail("Stub mode must not call Gemini")
+
+    monkeypatch.setattr(main, "verify_video", unexpected_verifier)
+    monkeypatch.setenv("STUB_VERDICT", "POTENTIAL_SCAM")
+    clip = b"\x00\x00\x00\x18ftypisom" + b"bytes"
+    response = c.post("/api/verify/video", content=clip, headers={**H, "Content-Type": "video/mp4"})
+    assert response.status_code == 200 and response.json()["verdict"] == "POTENTIAL_SCAM"
 
 
 def test_video_rejects_unauthorized_and_invalid_files(monkeypatch):
