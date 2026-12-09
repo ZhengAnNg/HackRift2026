@@ -9,6 +9,7 @@ import android.graphics.Point
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -61,8 +62,9 @@ internal object CaptureOverlay {
         var dismiss: (() -> Unit)? = null
     }
 
-    fun enable(context: Context) {
-        if (trigger != null || !Settings.canDrawOverlays(context)) return
+    fun enable(context: Context): Boolean {
+        if (!Settings.canDrawOverlays(context)) return false
+        if (trigger != null) return true
 
         val windows = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val owner = OverlayLifecycle()
@@ -95,10 +97,9 @@ internal object CaptureOverlay {
         var verticalPosition = preferences.getFloat("vertical", 0.5f).coerceIn(0f, 1f)
         var dragging = false
         val toggle = ImageButton(context).apply {
-            setImageResource(R.drawable.truthlens_eye)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = surface(context, INK, 22, INK)
-            clipToOutline = true
+            setImageResource(R.drawable.suscheck_floating_eye)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = null
             alpha = COLLAPSED_ALPHA
             setPadding(0, 0, 0, 0)
             filterTouchesWhenObscured = true
@@ -249,10 +250,18 @@ internal object CaptureOverlay {
             lifecycle = owner
             refreshPlacement = { place() }
             updateControls()
-        } catch (_: RuntimeException) {
-            owner.destroy()
+        } catch (error: RuntimeException) {
+            if (trigger === toggle) disable() else owner.destroy()
+            Log.w("TruthLensOverlay", "Could not attach floating button", error)
             message(context, "Couldn't show the floating button. Check overlay permission.")
         }
+        return trigger != null
+    }
+
+    fun isReadyAfterServiceRestart(refreshWindow: Boolean): Boolean {
+        val button = trigger
+        return busy || expanded ||
+            (!refreshWindow && button?.isAttachedToWindow == true && button.windowVisibility == View.VISIBLE)
     }
 
     fun isPending(id: Long): Boolean = busy && id == requestId
@@ -299,10 +308,10 @@ internal object CaptureOverlay {
         lifecycle = null
         busy = false
         expanded = false
-        if (view != null && view.isAttachedToWindow) {
+        if (view != null) {
             val windows = view.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             if (menu?.isAttachedToWindow == true) windows.removeViewImmediate(menu)
-            windows.removeViewImmediate(view)
+            if (view.isAttachedToWindow) windows.removeViewImmediate(view)
         }
     }
 
@@ -312,7 +321,7 @@ internal object CaptureOverlay {
 
     private fun updateControls() {
         if (!expanded) cancelVoice()
-        trigger?.contentDescription = if (expanded) "Close TruthLens controls" else "Open TruthLens controls"
+        trigger?.contentDescription = if (expanded) "Close SusCheck controls" else "Open SusCheck controls"
         trigger?.alpha = if (expanded) 1f else COLLAPSED_ALPHA
         trigger?.visibility = View.VISIBLE
         refreshPlacement?.invoke()

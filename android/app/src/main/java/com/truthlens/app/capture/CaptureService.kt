@@ -134,7 +134,7 @@ class CaptureService : Service() {
             val output = createReader(size.width(), size.height())
             reader = output
             display = checkNotNull(session.createVirtualDisplay(
-                "TruthLens screenshot", output.width, output.height, densityDpi,
+                "SusCheck screenshot", output.width, output.height, densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, output.surface, null, handler
             ))
             handler.postDelayed({
@@ -151,7 +151,7 @@ class CaptureService : Service() {
         val output = SilentRecording.prepare(this, size.width(), size.height())
         recording = output
         display = checkNotNull(session.createVirtualDisplay(
-            "TruthLens recording", output.width, output.height, densityDpi,
+            "SusCheck recording", output.width, output.height, densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, output.recorder.surface, null, handler
         ))
         output.recorder.setOnErrorListener { _, _, _ ->
@@ -241,7 +241,7 @@ class CaptureService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("TruthLens screen capture")
+            .setContentTitle("SusCheck screen capture")
             .setContentText(if (recordVideo) "Recording a silent video" else "Taking one screenshot")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop capture", stop).build())

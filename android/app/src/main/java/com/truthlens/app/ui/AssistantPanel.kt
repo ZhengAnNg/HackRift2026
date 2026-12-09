@@ -127,8 +127,8 @@ fun AssistantPanel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                error = language.text("TruthLens couldn’t check the screen. Please try again.",
-                    "TruthLens 无法检查屏幕。请重试。")
+                error = language.text("SusCheck couldn’t check the screen. Please try again.",
+                    "SusCheck 无法检查屏幕。请重试。")
                 canRetry = true
             } finally {
                 processing = false
@@ -173,7 +173,7 @@ fun AssistantPanel(
         verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
     ) {
         if (!compact) {
-            Text("TruthLens", style = MaterialTheme.typography.headlineLarge,
+            Text("SusCheck", style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
             OutlinedButton(
                 onClick = { languageMenuOpen = true },

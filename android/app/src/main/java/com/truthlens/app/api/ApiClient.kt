@@ -137,7 +137,7 @@ object ApiClient {
         "VERIFIER_UNAVAILABLE", "VERIFIER_TIMEOUT" ->
             VerifyOutcome.Failed(code, "Fact-check is busy. Please try again.", canRetry = true)
         "NETWORK" -> VerifyOutcome.Failed(
-            code, "Couldn’t reach the TruthLens server. Check the server connection and try again.",
+            code, "Couldn’t reach the SusCheck server. Check the server connection and try again.",
             canRetry = true,
         )
         "UNAUTHORIZED" -> VerifyOutcome.Failed(code, "App not set up. Check the app key.", canRetry = false)
