@@ -10,7 +10,7 @@ from app.real_verifier import verify
 
 
 async def main():
-    image_path = Path("test_images/generated_ai_scam.jpg")
+    image_path = Path(__file__).parent.parent / "test_images" / "generated_ai_scam.jpg"
     image = image_path.read_bytes()
 
     result = await verify(
